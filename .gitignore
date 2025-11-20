@@ -23,3 +23,6 @@ checkpoints/
 # Logs
 *.log
 wandb/
+
+# macOS system files
+.DS_Store
