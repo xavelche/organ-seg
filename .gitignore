@@ -1,0 +1,25 @@
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+env/
+venv/
+ENV/
+.venv/
+
+# Package builds
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Checkpoints & models
+checkpoints/
+*.pth
+*.ckpt
+
+# Logs
+*.log
+wandb/
