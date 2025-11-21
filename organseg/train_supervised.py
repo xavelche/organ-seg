@@ -109,31 +109,46 @@ def train(config: Dict[str, Any]) -> None:
     """Main supervised training loop."""
     # Defaults
     defaults = dict(
-        data_root="src/data",
-        batch_size=4,
-        accum_steps=16,
-        num_workers=4,
-        lr_max=1e-4,
-        lr_min=1e-6,
-        weight_decay=1e-4,
-        grad_clip=1.0,
-        num_epochs=250,
-        warmup_epochs=25,
-        patience=20,
-        checkpoint_dir="./checkpoints",
-        encoder_name="efficientnet-b4",
-        encoder_weights="imagenet",
-        seed=42,
-        pooling="max",
-        dropout=0.5,
-        ce_weight=1,
-        dice_weight=1.0,
-        focal_weight=0.0,
-        focal_gamma=2.0,
-        tversky_alpha=0.5,
-        tversky_beta=0.5,
-        confidence_threshold=0.8
-    )
+    # Data
+    data_root="/kaggle/working/organ_segmentation/organseg/data",
+    batch_size=4,
+    accum_steps=16,
+    num_workers=4,
+
+    # Optimization
+    lr_max=1e-3,
+    lr_min=1e-6,
+    weight_decay=1e-4,
+    grad_clip=1.0,
+
+    # Training schedule
+    num_epochs=250,
+    warmup_epochs=10,
+    patience=50,
+
+    # Checkpoints
+    checkpoint_dir="../models",
+
+    # Model
+    encoder_name="efficientnet-b4",
+    encoder_weights="imagenet",
+    seed=42,
+    pooling="max",
+    dropout=0.5,
+
+    # Loss hyperparameters
+    ce_weight=1.0,
+    dice_weight=1.0,
+    focal_weight=0.0,
+    focal_gamma=2.0,
+
+    # Tversky
+    tversky_alpha=0.3,
+    tversky_beta=0.7,
+
+    # Additional
+    confidence_threshold=0.8
+)
     config = {**defaults, **config}
 
     if not torch.cuda.is_available():
