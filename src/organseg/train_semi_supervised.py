@@ -63,7 +63,7 @@ def get_strong_augment():
         A.ElasticTransform(alpha=30, sigma=4, p=0.3),
         # Color transforms
         A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.5),
-        A.GaussNoise(var_limit=(10, 50), p=0.4),
+        A.GaussNoise(std_range=(10, 50), p=0.4),
         A.Blur(blur_limit=3, p=0.3),
         A.Normalize(mean=(0,), std=(1,), max_pixel_value=255.0),
         ToTensorV2()
