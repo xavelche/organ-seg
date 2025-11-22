@@ -22,9 +22,6 @@ import torch.optim as optim
 import torch.nn.functional as F
 from tqdm.auto import tqdm
 import segmentation_models_pytorch as smp
-import albumentations as A
-from albumentations.pytorch import ToTensorV2
-import cv2
 import numpy as np
 
 # Internal imports
@@ -34,40 +31,6 @@ from .metrics import dice_annotated_only
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
-# Augmentation pipelines (α = weak, A = strong)
-
-def get_weak_augment():
-    """Weak augmentation α: random crop + flip."""
-    return A.Compose([
-        A.HorizontalFlip(p=0.5),
-        A.Normalize(mean=(0,), std=(1,), max_pixel_value=255.0),
-        ToTensorV2()
-    ])
-
-
-def get_strong_augment():
-    """Strong augmentation A: crop + flip + color + geometric (RandAugment-style)."""
-    return A.Compose([
-        A.HorizontalFlip(p=0.5),
-        A.VerticalFlip(p=0.3),
-        # Geometric transforms
-        A.Affine(
-            translate_percent={"x": (-0.125, 0.125), "y": (-0.125, 0.125)},
-            rotate=(-15, 15),
-            scale=(0.8, 1.2),
-            shear=(-10, 10),
-            border_mode=cv2.BORDER_CONSTANT,
-            fill=0,
-            p=0.7
-        ),
-        A.ElasticTransform(alpha=30, sigma=4, p=0.3),
-        # Color transforms
-        A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.5),
-        A.GaussNoise(std_range=(10, 50), p=0.4),
-        A.Blur(blur_limit=3, p=0.3),
-        A.Normalize(mean=(0,), std=(1,), max_pixel_value=255.0),
-        ToTensorV2()
-    ])
 
 # Mean Teacher EMA update
 
@@ -76,7 +39,6 @@ def update_teacher_ema(teacher, student, alpha=0.999):
     """Exponential moving average update: θ̄ ← α·θ̄ + (1-α)·θ"""
     for param_t, param_s in zip(teacher.parameters(), student.parameters()):
         param_t.data.mul_(alpha).add_(param_s.data, alpha=1 - alpha)
-
 
 # Learning rate schedule
 
@@ -113,9 +75,6 @@ def train_epoch(student, teacher, labeled_loader, unlabeled_loader, optimizer,
     student.train()
     teacher.eval()
     
-    weak_aug = get_weak_augment()
-    strong_aug = get_strong_augment()
-    
     total_loss_sup = 0.0
     total_loss_unsup = 0.0
     total_dice = 0.0
@@ -127,93 +86,55 @@ def train_epoch(student, teacher, labeled_loader, unlabeled_loader, optimizer,
     # Get consistency weight λ for current epoch
     lambda_u = get_consistency_weight(epoch, config)
     
-    # Cycle through unlabeled data
     unlabeled_iter = iter(unlabeled_loader)
     
     for step, (x_l, y_l, labels_l) in enumerate(tqdm(labeled_loader, desc="Training")):
         x_l = x_l.to(device)
         y_l = y_l.to(device, dtype=torch.long)
         
-        # PART 1: Supervised loss Ls on labeled data
-
+        # Supervised loss
         with torch.amp.autocast(device_type="cuda"):
             logits_l = student(x_l)
             if isinstance(logits_l, tuple):
                 logits_l = logits_l[0]
-            
             loss_sup = loss_fn(logits_l, y_l, labels_l)
         
-        # PART 2: Unsupervised consistency loss Lu on unlabeled data
-
+        # Unsupervised loss
         loss_unsup = torch.tensor(0.0, device=device)
-        
         if lambda_u > 0:
             try:
-                x_u = next(unlabeled_iter).to(device)
+                x_u_weak, x_u_strong = next(unlabeled_iter)
             except StopIteration:
                 unlabeled_iter = iter(unlabeled_loader)
-                x_u = next(unlabeled_iter).to(device)
+                x_u_weak, x_u_strong = next(unlabeled_iter)
             
-            B, C, H, W = x_u.shape
-            
-            # Convert to numpy for albumentations
-            x_u_np = (x_u.cpu().numpy() * 255).astype('uint8')
-            
-            # Step 1: Weak augmentation α → Teacher → Pseudo-labels ȳ
-
-            x_u_weak_list = []
-            for i in range(B):
-                aug = weak_aug(image=x_u_np[i, 0])
-                x_u_weak_list.append(aug["image"])
-            x_u_weak = torch.stack(x_u_weak_list).to(device)
+            x_u_weak = x_u_weak.to(device)
+            x_u_strong = x_u_strong.to(device)
             
             with torch.no_grad():
                 logits_weak = teacher(x_u_weak)
                 if isinstance(logits_weak, tuple):
                     logits_weak = logits_weak[0]
-                
-                # Generate pseudo-labels with confidence threshold τ
-                probs = F.softmax(logits_weak, dim=1)  # (B, C, H, W)
-                max_probs, pseudo_labels = probs.max(dim=1)  # (B, H, W)
-                
-                # Confidence mask: only pixels with prob ≥ τ
+                probs = F.softmax(logits_weak, dim=1)
+                max_probs, pseudo_labels = probs.max(dim=1)
                 conf_mask = max_probs >= config["pseudo_label_threshold"]
-                
                 n_confident_pixels += conf_mask.sum().item()
                 n_total_pixels += conf_mask.numel()
-
-            # Step 2: Strong augmentation A → Student → Predictions ỹ
-
-            x_u_strong_list = []
-            for i in range(B):
-                aug = strong_aug(image=x_u_np[i, 0])
-                x_u_strong_list.append(aug["image"])
-            x_u_strong = torch.stack(x_u_strong_list).to(device)
             
+            # Student predictions on strong augmented images
             with torch.amp.autocast(device_type="cuda"):
                 logits_strong = student(x_u_strong)
                 if isinstance(logits_strong, tuple):
                     logits_strong = logits_strong[0]
-
-                # Step 3: Consistency loss on confident pixels only
-
+                
                 if conf_mask.sum() > 0:
-                    # Flatten spatial dims: (B, C, H, W) → (B*H*W, C)
                     logits_flat = logits_strong.permute(0, 2, 3, 1).reshape(-1, logits_strong.shape[1])
                     pseudo_flat = pseudo_labels.reshape(-1)
                     mask_flat = conf_mask.reshape(-1)
-                    
-                    # Loss only on confident pixels
-                    loss_unsup = F.cross_entropy(
-                        logits_flat[mask_flat],
-                        pseudo_flat[mask_flat]
-                    )
+                    loss_unsup = F.cross_entropy(logits_flat[mask_flat], pseudo_flat[mask_flat])
         
-        # PART 3: Combined loss L = Ls + λ·Lu
-
-        with torch.amp.autocast(device_type="cuda"):
-            total_loss = (loss_sup + lambda_u * loss_unsup) / config["accum_steps"]
-        
+        # Combined loss
+        total_loss = (loss_sup + lambda_u * loss_unsup) / config["accum_steps"]
         if not torch.isfinite(total_loss):
             logging.warning(f"Non-finite loss at step {step}")
             optimizer.zero_grad()
@@ -227,11 +148,8 @@ def train_epoch(student, teacher, labeled_loader, unlabeled_loader, optimizer,
             scaler.step(optimizer)
             scaler.update()
             optimizer.zero_grad()
-            
-            # Update teacher via EMA
             update_teacher_ema(teacher, student, alpha=config["ema_decay"])
         
-        # Metrics
         with torch.no_grad():
             dice = metric_fn(logits_l, y_l, labels_l)
         
