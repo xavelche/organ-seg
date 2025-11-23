@@ -17,7 +17,7 @@ import albumentations as A
 from albumentations.pytorch import ToTensorV2
 from torch.utils.data import DataLoader, Dataset
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(message)s")
 
 def collate_fn(batch: List[Any]) -> Tuple[torch.Tensor, torch.Tensor, List[List[int]]]:
     """Collate variable-length annotations."""
@@ -44,7 +44,7 @@ class ImageDataset(Dataset):
         with open(classes_json) as f:
             self.present_classes = json.load(f)[:n_labeled]
 
-        logging.info(f"[ImageDataset] {len(self.images)} samples | {self.num_classes} classes")
+        logging.info(f"[Dataset] Labeled: {len(self.images)} samples | Classes: {self.num_classes}")
 
     def __len__(self) -> int:
         return len(self.images)
@@ -69,7 +69,7 @@ class UnlabeledDataset(Dataset):
         self.weak_tf = weak_tf
         self.strong_tf = strong_tf
 
-        logging.info(f"[UnlabeledDataset] {len(self.image_files)} samples (with weak/strong augment)")
+        logging.info(f"[Dataset] Unlabeled: {len(self.image_files)} samples (weak/strong augment)")
 
     def __len__(self):
         return len(self.image_files)
@@ -104,7 +104,7 @@ class TestDataset(Dataset):
             A.Normalize(mean=(0,), std=(1,), max_pixel_value=255.0),
             ToTensorV2()
         ])
-        logging.info(f"[TestDataset] {len(self.image_files)} samples")
+        logging.info(f"[Dataset] Test: {len(self.image_files)} samples")
 
     def __len__(self) -> int:
         return len(self.image_files)
@@ -171,15 +171,12 @@ def get_dataloaders(data_root="organseg/data", batch_size=32, num_workers=2,
 
     input_shape = tuple(train_ds[0][0].shape)
 
-    logging.info(
-        f"[Split] Train: {len(train_idx)} samples | "
-        f"Val: {len(val_idx)} samples | Seed: {seed}"
-    )
+    logging.info(f"[Split] Train: {len(train_idx)} | Val: {len(val_idx)} | Seed: {seed}")
     
     return train_loader, val_loader, input_shape, base.num_classes
 
 
-def get_unlabeled_loader(data_root="organseg/data",
+def get_unlabeled_dataloaders(data_root="organseg/data",
                           batch_size=32,
                           num_workers=4,
                           seed=42):

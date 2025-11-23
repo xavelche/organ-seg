@@ -21,11 +21,11 @@ from tqdm.auto import tqdm
 import segmentation_models_pytorch as smp
 
 # Internal imports 
-from .data import get_dataloaders
-from .loss import SegCombinedLoss
-from .metrics import dice_annotated_only
+from data import get_dataloaders
+from loss import SegCombinedLoss
+from metrics import dice_annotated_only
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(message)s")
 
 
 def get_lr_schedule(epoch: int, config: Dict[str, Any]) -> float:
@@ -42,7 +42,7 @@ def train_epoch(model, loader, optimizer, loss_fn, metric_fn, scaler, device, co
     total_loss, total_dice = 0.0, 0.0
     optimizer.zero_grad()
 
-    for step, (images, masks, present_classes) in enumerate(tqdm(loader, desc="Training")):
+    for step, (images, masks, present_classes) in enumerate(tqdm(loader, desc="Training", leave=False)):
         images = images.to(device)
         masks = masks.to(device, dtype=torch.long)
 
@@ -52,7 +52,7 @@ def train_epoch(model, loader, optimizer, loss_fn, metric_fn, scaler, device, co
             loss = loss_fn(logits, masks, present_classes) / config["accum_steps"]
 
         if not torch.isfinite(loss):
-            logging.warning(f"Non-finite loss at step {step}: {loss.item()}")
+            logging.warning(f"Non-finite loss at step {step}, skipping")
             optimizer.zero_grad()
             continue
 
@@ -89,7 +89,7 @@ def validate_epoch(model, loader, loss_fn, metric_fn, device) -> Dict[str, float
     total_loss, total_dice = 0.0, 0.0
 
     with torch.no_grad():
-        for images, masks, present_classes in tqdm(loader, desc="Validation"):
+        for images, masks, present_classes in tqdm(loader, desc="Validation", leave=False):
             images = images.to(device)
             masks = masks.to(device, dtype=torch.long)
 
@@ -109,50 +109,35 @@ def train(config: Dict[str, Any]) -> None:
     """Main supervised training loop."""
     # Defaults
     defaults = dict(
-    # Data
-    data_root="/kaggle/working/organ_segmentation/organseg/data",
-    batch_size=4,
-    accum_steps=16,
-    num_workers=4,
-
-    # Optimization
-    lr_max=1e-3,
-    lr_min=1e-6,
-    weight_decay=1e-4,
-    grad_clip=1.0,
-
-    # Training schedule
-    num_epochs=250,
-    warmup_epochs=10,
-    patience=50,
-
-    # Checkpoints
-    checkpoint_dir="../models",
-
-    # Model
-    encoder_name="efficientnet-b4",
-    encoder_weights="imagenet",
-    seed=42,
-    pooling="max",
-    dropout=0.5,
-
-    # Loss hyperparameters
-    ce_weight=1.0,
-    dice_weight=1.0,
-    focal_weight=0.0,
-    focal_gamma=2.0,
-
-    # Tversky
-    tversky_alpha=0.3,
-    tversky_beta=0.7,
-
-    # Additional
-    confidence_threshold=0.8
-)
+        data_root="src/data",
+        batch_size=4,
+        accum_steps=16,
+        num_workers=4,
+        lr_max=1e-4,
+        lr_min=1e-6,
+        weight_decay=1e-4,
+        grad_clip=1.0,
+        num_epochs=250,
+        warmup_epochs=25,
+        patience=20,
+        checkpoint_dir="./checkpoints",
+        encoder_name="efficientnet-b4",
+        encoder_weights="imagenet",
+        seed=42,
+        pooling="max",
+        dropout=0.5,
+        ce_weight=1,
+        dice_weight=1.0,
+        focal_weight=0.0,
+        focal_gamma=2.0,
+        tversky_alpha=0.5,
+        tversky_beta=0.5,
+        confidence_threshold=0.8
+    )
     config = {**defaults, **config}
 
     if not torch.cuda.is_available():
-        raise RuntimeError("CUDA required for AMP training.")
+        raise RuntimeError("CUDA required for AMP training")
 
     device = "cuda"
     torch.backends.cudnn.benchmark = True
@@ -160,12 +145,18 @@ def train(config: Dict[str, Any]) -> None:
     checkpoint_dir = Path(config["checkpoint_dir"])
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
+    # Configuration summary
+    logging.info("=" * 60)
+    logging.info("SUPERVISED TRAINING")
+    logging.info("=" * 60)
     logging.info(f"[Device] {device}")
-    logging.info(f"[Data] root={config['data_root']} | batch={config['batch_size']} | accum_steps={config['accum_steps']}")
-    logging.info(f"[Model] DeepLabV3+ | encoder={config['encoder_name']} | pretrained={config['encoder_weights']}")
-    logging.info(f"[Optimizer] AdamW | lr_max={config['lr_max']} | lr_min={config['lr_min']}")
-    logging.info(f"[Regularization] weight_decay={config['weight_decay']} | dropout={config['dropout']}")
-    logging.info(f"[Checkpoint] dir={checkpoint_dir}")
+    logging.info(f"[Data] {config['data_root']}")
+    logging.info(f"[Model] DeepLabV3+ | {config['encoder_name']} | {config['encoder_weights']}")
+    logging.info(f"[Batch] {config['batch_size']} | Accum steps: {config['accum_steps']}")
+    logging.info(f"[LR] {config['lr_max']:.2e} → {config['lr_min']:.2e}")
+    logging.info(f"[Schedule] Epochs: {config['num_epochs']} | Warmup: {config['warmup_epochs']} | Patience: {config['patience']}")
+    logging.info(f"[Loss] CE={config['ce_weight']}, Dice={config['dice_weight']}, Focal={config['focal_weight']}")
+    logging.info("=" * 60)
 
     # Load data
     train_loader, val_loader, _, num_classes = get_dataloaders(
@@ -199,41 +190,35 @@ def train(config: Dict[str, Any]) -> None:
     )
     metric_fn = dice_annotated_only(confidence_threshold=config["confidence_threshold"])
 
-    logging.info(
-    "[Loss] SegCombinedLoss "
-    f"[CE={config['ce_weight']}] "
-    f"[Dice={config['dice_weight']}] "
-    f"[Focal={config['focal_weight']}, γ={config['focal_gamma']}] "
-    f"[Tversky α={config['tversky_alpha']}, β={config['tversky_beta']}]"
-)
-    logging.info(f"[Metric] Dice (annotated only, thr={config['confidence_threshold']})")
-
     # AMP scaler
     scaler = torch.amp.GradScaler(device="cuda")
     best_dice = 0.0
     epochs_no_improve = 0
 
     for epoch in range(config["num_epochs"]):
-        logging.info(f"\n[Epoch {epoch+1}/{config['num_epochs']}] LR={optimizer.param_groups[0]['lr']:.2e}")
+        lr = optimizer.param_groups[0]['lr']
+        logging.info(f"\n[Epoch {epoch+1}/{config['num_epochs']}] LR: {lr:.2e}")
 
         train_metrics = train_epoch(model, train_loader, optimizer, loss_fn, metric_fn, scaler, device, config)
         val_metrics = validate_epoch(model, val_loader, loss_fn, metric_fn, device)
 
         scheduler.step()
 
-        logging.info(f"[Train] loss={train_metrics['loss']:.4f} | dice={train_metrics['dice']:.4f}")
-        logging.info(f"[Val]   loss={val_metrics['loss']:.4f} | dice={val_metrics['dice']:.4f}")    
+        logging.info(f"[Train] Loss: {train_metrics['loss']:.4f} | Dice: {train_metrics['dice']:.4f}")
+        logging.info(f"[Val]   Loss: {val_metrics['loss']:.4f} | Dice: {val_metrics['dice']:.4f}")
 
         if val_metrics['dice'] > best_dice:
+            improvement = val_metrics['dice'] - best_dice
             best_dice = val_metrics['dice']
             epochs_no_improve = 0
             model.save_pretrained(checkpoint_dir / "best_model")
-            logging.info(f"[Checkpoint] new best model saved (dice={best_dice:.4f})")
+            logging.info(f"[Saved] Best model (Dice: {best_dice:.4f}, +{improvement:.4f})")
         else:
             epochs_no_improve += 1
-            logging.info(f"[EarlyStopping] No improvement since {epochs_no_improve} epochs")
             if epochs_no_improve >= config["patience"]:
-                logging.info(f"[Skip] No improvement since {epochs_no_improve} epochs")
+                logging.info(f"\n[Early stopping] After {epoch + 1} epochs")
                 break
 
-    logging.info(f"[Done] best validation dice={best_dice:.4f}")
+    logging.info("=" * 60)
+    logging.info(f"[Done] Best Dice: {best_dice:.4f}")
+    logging.info("=" * 60)

@@ -25,11 +25,11 @@ import segmentation_models_pytorch as smp
 import numpy as np
 
 # Internal imports
-from .data import get_dataloaders, get_unlabeled_loader
+from .data import get_dataloaders, get_unlabeled_dataloaders
 from .loss import SegCombinedLoss
 from .metrics import dice_annotated_only
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(message)s")
 
 
 # Mean Teacher EMA update
@@ -88,7 +88,7 @@ def train_epoch(student, teacher, labeled_loader, unlabeled_loader, optimizer,
     
     unlabeled_iter = iter(unlabeled_loader)
     
-    for step, (x_l, y_l, labels_l) in enumerate(tqdm(labeled_loader, desc="Training")):
+    for step, (x_l, y_l, labels_l) in enumerate(tqdm(labeled_loader, desc="Training", leave=False)):
         x_l = x_l.to(device)
         y_l = y_l.to(device, dtype=torch.long)
         
@@ -136,7 +136,7 @@ def train_epoch(student, teacher, labeled_loader, unlabeled_loader, optimizer,
         # Combined loss
         total_loss = (loss_sup + lambda_u * loss_unsup) / config["accum_steps"]
         if not torch.isfinite(total_loss):
-            logging.warning(f"Non-finite loss at step {step}")
+            logging.warning(f"Non-finite loss at step {step}, skipping")
             optimizer.zero_grad()
             continue
         
@@ -186,7 +186,7 @@ def validate_epoch(model, loader, loss_fn, metric_fn, device) -> Dict[str, float
     total_loss, total_dice = 0.0, 0.0
     
     with torch.no_grad():
-        for x, y, labels in tqdm(loader, desc="Validation"):
+        for x, y, labels in tqdm(loader, desc="Validation", leave=False):
             x = x.to(device)
             y = y.to(device, dtype=torch.long)
             
@@ -258,7 +258,7 @@ def train(config: Dict[str, Any]) -> None:
     config = {**defaults, **config}
     
     if not torch.cuda.is_available():
-        raise RuntimeError("CUDA required for AMP training.")
+        raise RuntimeError("CUDA required for AMP training")
     
     device = "cuda"
     torch.backends.cudnn.benchmark = True
@@ -266,23 +266,20 @@ def train(config: Dict[str, Any]) -> None:
     checkpoint_dir = Path(config["checkpoint_dir"])
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     
-    logging.info("="*70)
-    logging.info("DENSE FIXMATCH - Semi-Supervised Semantic Segmentation")
-    logging.info("="*70)
+    # Configuration summary
+    logging.info("=" * 60)
+    logging.info("SEMI-SUPERVISED TRAINING (DENSE FIXMATCH)")
+    logging.info("=" * 60)
     logging.info(f"[Device] {device}")
-    logging.info(f"[Data] root={config['data_root']} | seed={config['seed']}")
-    logging.info(f"[Model] DeepLabV3+ | encoder={config['encoder_name']}")
-    logging.info(f"[Dense FixMatch]")
-    logging.info(f"  - Pseudo-label threshold τ: {config['pseudo_label_threshold']}")
-    logging.info(f"  - Consistency weight λ: {config['consistency_weight']}")
-    logging.info(f"  - EMA decay: {config['ema_decay']}")
-    logging.info(f"  - Ramp-up epochs: {config['consistency_rampup_epochs']}")
-    logging.info(f"[Checkpoint] {checkpoint_dir}")
-    logging.info("="*70)
+    logging.info(f"[Data] {config['data_root']}")
+    logging.info(f"[Model] DeepLabV3+ | {config['encoder_name']} | {config['encoder_weights']}")
+    logging.info(f"[Batch] {config['batch_size']} | Accum steps: {config['accum_steps']}")
+    logging.info(f"[LR] {config['lr_max']:.2e} → {config['lr_min']:.2e}")
+    logging.info(f"[Schedule] Epochs: {config['num_epochs']} | Warmup: {config['warmup_epochs']} | Patience: {config['patience']}")
+    logging.info(f"[Dense FixMatch] τ={config['pseudo_label_threshold']} | λ={config['consistency_weight']} | EMA={config['ema_decay']}")
+    logging.info("=" * 60)
 
-
-    # Load data (same seed for consistent val split)
-
+    # Load data
     train_loader, val_loader, _, num_classes = get_dataloaders(
         data_root=config["data_root"],
         batch_size=config["batch_size"],
@@ -290,17 +287,16 @@ def train(config: Dict[str, Any]) -> None:
         seed=config["seed"]
     )
     
-    unlabeled_loader = get_unlabeled_loader(
+    unlabeled_loader = get_unlabeled_dataloaders(
         data_root=config["data_root"],
         batch_size=config["batch_size"],
         num_workers=config["num_workers"],
         seed=config["seed"]
     )
     
-    logging.info(f"[Data] Labeled: {len(train_loader.dataset)} | Unlabeled: {len(unlabeled_loader.dataset)}")
+    logging.info(f"[Labeled] {len(train_loader.dataset)} | [Unlabeled] {len(unlabeled_loader.dataset)}")
     
     # Models: Student & Teacher (Mean Teacher framework)
-
     student = smp.DeepLabV3Plus(
         encoder_name=config["encoder_name"],
         encoder_weights=config["encoder_weights"],
@@ -366,7 +362,7 @@ def train(config: Dict[str, Any]) -> None:
     
     for epoch in range(config["num_epochs"]):
         lr = optimizer.param_groups[0]['lr']
-        logging.info(f"\n[Epoch {epoch+1}/{config['num_epochs']}] LR={lr:.2e}")
+        logging.info(f"\n[Epoch {epoch+1}/{config['num_epochs']}] LR: {lr:.2e}")
         
         train_metrics = train_epoch(
             student, teacher, train_loader, unlabeled_loader, optimizer, 
@@ -378,28 +374,22 @@ def train(config: Dict[str, Any]) -> None:
         
         scheduler.step()
         
-        logging.info(
-            f"[Train] loss_sup={train_metrics['loss_sup']:.4f} | "
-            f"loss_unsup={train_metrics['loss_unsup']:.4f} | "
-            f"dice={train_metrics['dice']:.4f}"
-        )
-        logging.info(
-            f"[Consistency] λ={train_metrics['lambda_u']:.3f} | "
-            f"conf_ratio={train_metrics['conf_ratio']:.2%}"
-        )
-        logging.info(f"[Val] loss={val_metrics['loss']:.4f} | dice={val_metrics['dice']:.4f}")
+        logging.info(f"[Train] Sup: {train_metrics['loss_sup']:.4f} | Unsup: {train_metrics['loss_unsup']:.4f} | Dice: {train_metrics['dice']:.4f}")
+        logging.info(f"[Consist] λ={train_metrics['lambda_u']:.3f} | Conf: {train_metrics['conf_ratio']:.2%}")
+        logging.info(f"[Val]   Loss: {val_metrics['loss']:.4f} | Dice: {val_metrics['dice']:.4f}")
         
         if val_metrics['dice'] > best_dice:
+            improvement = val_metrics['dice'] - best_dice
             best_dice = val_metrics['dice']
             epochs_no_improve = 0
             teacher.save_pretrained(checkpoint_dir / "best_model")
-            logging.info(f"[Checkpoint] New best model (dice={best_dice:.4f})")
+            logging.info(f"[Saved] Best model (Dice: {best_dice:.4f}, +{improvement:.4f})")
         else:
             epochs_no_improve += 1
             if epochs_no_improve >= config["patience"]:
-                logging.info(f"[EarlyStopping] No improvement for {epochs_no_improve} epochs")
+                logging.info(f"\n[Early stopping] After {epoch + 1} epochs")
                 break
     
-    logging.info("="*70)
-    logging.info(f"[Done] Best validation Dice = {best_dice:.4f}")
-    logging.info("="*70)
+    logging.info("=" * 60)
+    logging.info(f"[Done] Best Dice: {best_dice:.4f}")
+    logging.info("=" * 60)
