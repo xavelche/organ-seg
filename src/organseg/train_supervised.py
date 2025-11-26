@@ -21,9 +21,9 @@ from tqdm.auto import tqdm
 import segmentation_models_pytorch as smp
 
 # Internal imports 
-from data import get_dataloaders
-from loss import SegCombinedLoss
-from metrics import dice_annotated_only
+from .data import get_dataloaders
+from .loss import SegCombinedLoss
+from .metrics import dice_annotated_only
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 
