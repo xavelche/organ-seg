@@ -123,6 +123,8 @@ def train(config: Dict[str, Any]) -> None:
         checkpoint_dir="./checkpoints",
         encoder_name="efficientnet-b4",
         encoder_weights="imagenet",
+        model_name="deeplabv3plus",
+        decoder_channels=[256, 128, 64, 32, 16],
         seed=42,
         pooling="max",
         dropout=0.5,
@@ -167,13 +169,24 @@ def train(config: Dict[str, Any]) -> None:
     )
 
     # Model
-    model = smp.DeepLabV3Plus(
-        encoder_name=config["encoder_name"],
-        encoder_weights=config["encoder_weights"],
-        in_channels=1,
-        classes=num_classes,
-        aux_params=dict(pooling=config["pooling"], dropout=config["dropout"], activation=None, classes=num_classes)
-    ).to(device)
+    if config["model_name"].lower() in ["deeplab", "deeplabv3plus", "dlv3p"]:
+        model = smp.DeepLabV3Plus(
+            encoder_name=config["encoder_name"],
+            encoder_weights=config["encoder_weights"],
+            in_channels=1,
+            classes=num_classes,
+            aux_params=dict(pooling=config["pooling"], dropout=config["dropout"], activation=None, classes=num_classes)
+        ).to(device)
+    elif config["model_name"].lower() in ["unetpp", "unetplusplus", "nestedunet"]:
+        model = smp.UnetPlusPlus(
+            encoder_name=config["encoder_name"],
+            encoder_weights=config["encoder_weights"],
+            in_channels=1,
+            classes=num_classes,
+            decoder_channels=config["decoder_channels"]
+        ).to(device)
+    else:
+        raise ValueError(f"Unknown model_name '{config['model_name']}'. Use 'deeplabv3plus' or 'unetplusplus'.")
 
     # Optimizer & scheduler
     optimizer = optim.AdamW(model.parameters(), lr=config["lr_max"], weight_decay=config["weight_decay"])
