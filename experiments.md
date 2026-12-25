@@ -19,6 +19,7 @@ Never tune on the test set. Public score = leaderboard, filled in by hand.
 |---|---|---|---|---|---|---|---|
 | 2026-12-25 | `deeplab-7` (baseline) | — | DeepLabV3+ / EfficientNet-B4 (ImageNet), `SegCombinedLoss` CE+Tversky, H+V flips, seed 42, **random split** | 0.8 | 0.491 | 0.529 | ? |
 | 2026-12-25 | `deeplab-7` + post-proc | components < 20 px removed | same checkpoint, `predict evaluate` | 0.5 | 0.514 | | ? |
+| 2026-12-26 | `e01_baseline` | group 5-fold, fold 0 (new reference) | `configs/e01_baseline.json`, seed 42, Kaggle T4, 112 min | 0.8 | 0.530 (0.537 @0.5) | | ? |
 
 ## Roadmap (group 5-fold, fold 0 unless noted)
 
@@ -28,7 +29,7 @@ If a step does not help, point the next config's `"inherit"` to the last winner.
 
 | Step | Config | Change | Expected (from literature / other teams) | Dice fold 0 |
 |---|---|---|---|---|
-| 1 | `e01_baseline` | Your Kaggle recipe on the group split (new reference) | below 0.49: the random split was leaking | |
+| 1 | `e01_baseline` | Your Kaggle recipe on the group split (new reference) | below 0.49: the random split was leaking | 0.530 @0.8 / 0.537 @0.5 |
 | 2 | `e02_marginal` | Marginal loss | largest single gain (0.15 → 0.45 for alexandretranie) | |
 | 3 | `e03_aug_v2` | No flips, random erasing | +0.01 to +0.03 | |
 | 4 | `e04_exclusion` | + exclusion loss | small, uncertain | |
@@ -60,3 +61,12 @@ supervised training in our runs, as SwinViT + SimMIM did for MauroAbidalCarrer.
 The unlabeled images are used through offline out-of-fold pseudo-labels instead
 (`e09_pseudo`, +0.038 for alexandretranie). Code archived on branch
 `archive/fixmatch-semi-supervised`.
+
+### `e01_baseline` (2026-12-26)
+
+- Thresholds: 0.0 → 0.482, 0.25 → 0.499, 0.5 → 0.537, 0.8 → 0.530.
+- Higher than `deeplab-7` (0.491) despite the leak-free split, against my
+  prediction. Not directly comparable: different validation images (fold 0 vs
+  random 160) and `deeplab-7`'s exact config is unknown. Fold 0 is the reference
+  from now on.
+- 112 min on one T4: about 5 runs per week within Kaggle's 30 GPU hours.
