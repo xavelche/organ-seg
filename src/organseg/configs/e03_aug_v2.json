@@ -1,0 +1,1 @@
+{"_doc": "No flips, random erasing, intensity jitter.", "inherit": "e02_marginal", "aug": "v2"}

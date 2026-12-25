@@ -1,0 +1,16 @@
+{
+ "_doc": "U-Net on a DINOv3 ConvNeXt-Small encoder (web images, allowed). New recipe: ImageNet input norm, batch 8x2, lower encoder LR. Point \"inherit\" to e04 if exclusion helped.",
+ "inherit": "e03_aug_v2",
+ "model_name": "unet",
+ "encoder_name": "tu-convnext_small.dinov3_lvd1689m",
+ "encoder_weights": "imagenet",
+ "input_norm": "imagenet",
+ "batch_size": 8,
+ "accum_steps": 2,
+ "lr_max": 0.0003,
+ "encoder_lr_mult": 0.3,
+ "weight_decay": 0.05,
+ "num_epochs": 150,
+ "warmup_epochs": 10,
+ "patience": 30
+}

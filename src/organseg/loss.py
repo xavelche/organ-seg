@@ -1,4 +1,4 @@
-""""
+"""
 Unified loss for partially annotated multi-organ segmentation.
 
 Supports combinations of:
@@ -98,3 +98,97 @@ class SegCombinedLoss(nn.Module):
             raise ValueError("No annotated classes in batch. Check your data or increase batch size.")
 
         return torch.stack(losses).mean()
+
+IGNORE_INDEX = 255
+
+
+class MarginalLoss(nn.Module):
+    """Marginal CE + Dice (+ optional exclusion) for partially annotated images.
+
+    Shi et al., "Marginal loss and exclusion loss for partially supervised
+    multi-organ segmentation", MedIA 2021.
+
+    A pixel labeled 0 is background *or* an unannotated organ, so its target is
+    the merged class {background} U {unannotated organs}: probabilities of those
+    classes are summed before the log. Annotated organs absent from the mask are
+    therefore penalized everywhere, unannotated organs never are.
+
+    The exclusion term pushes down the probability of each organ on pixels
+    labeled as another organ (organs do not overlap).
+
+    `annotated[b]` lists the annotated organ ids of image b. Pixels equal to
+    `ignore_index` (e.g. low-confidence pseudo-labels) are skipped.
+    """
+
+    def __init__(self, ce_weight: float = 1.0, dice_weight: float = 1.0,
+                 exclusion_weight: float = 0.0, smooth: float = 1.0,
+                 ignore_index: int = IGNORE_INDEX) -> None:
+        super().__init__()
+        self.ce_weight = ce_weight
+        self.dice_weight = dice_weight
+        self.exclusion_weight = exclusion_weight
+        self.smooth = smooth
+        self.ignore_index = ignore_index
+
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor,
+                annotated: List[List[int]]) -> torch.Tensor:
+        B, C = logits.shape[:2]
+        logp = F.log_softmax(logits.float(), dim=1)
+        targets = targets.long()
+        valid = targets != self.ignore_index
+        t = targets.masked_fill(~valid, 0)
+
+        ann = torch.zeros(B, C, dtype=torch.bool, device=logits.device)
+        for b, ids in enumerate(annotated):
+            ids = [int(i) for i in ids if 0 < int(i) < C]
+            if ids:
+                ann[b, ids] = True
+        has_info = ann.any(1)  # images without annotation carry no signal
+        if not has_info.any():
+            return logits.sum() * 0.0
+
+        # Marginal cross-entropy
+        logp_zero = logp.masked_fill(ann[:, :, None, None], float("-inf")).logsumexp(1)
+        logp_t = logp.gather(1, t.unsqueeze(1)).squeeze(1)
+        nll = -torch.where(t == 0, logp_zero, logp_t)
+        w = (valid & has_info[:, None, None]).float()
+        ce = (nll * w).sum() / w.sum().clamp(min=1)
+
+        probs = logp.exp() * valid.unsqueeze(1)
+        onehot = F.one_hot(t, C).permute(0, 3, 1, 2).float() * valid.unsqueeze(1)
+
+        # Dice on annotated organs present in the mask (absent ones: CE handles them)
+        inter = (probs * onehot).sum((2, 3))
+        denom = probs.sum((2, 3)) + onehot.sum((2, 3))
+        dice = 1 - (2 * inter + self.smooth) / (denom + self.smooth)
+        sel = ann & (onehot.sum((2, 3)) > 0)
+        dice_loss = dice[sel].mean() if sel.any() else ce.new_zeros(())
+
+        loss = self.ce_weight * ce + self.dice_weight * dice_loss
+
+        if self.exclusion_weight > 0:
+            # e_c = pixels labeled as another organ
+            organ = ((t > 0) & valid).float().unsqueeze(1)
+            excl = organ - onehot
+            excl[:, 0] = 0
+            e_inter = (probs * excl).sum((2, 3))
+            e_denom = probs.sum((2, 3)) + excl.sum((2, 3))
+            # Sum over organs (probabilities sum to 1 per pixel, so it stays bounded)
+            e_img = (2 * e_inter / (e_denom + self.smooth))[:, 1:].sum(1)
+            has_organ = organ.sum((1, 2, 3)) > 0
+            if has_organ.any():
+                loss = loss + self.exclusion_weight * e_img[has_organ].mean()
+        return loss
+
+
+def build_loss(config: dict) -> nn.Module:
+    """Loss from a training config (`loss_name`: 'combined' or 'marginal')."""
+    name = config.get("loss_name", "combined")
+    if name == "marginal":
+        return MarginalLoss(ce_weight=config["ce_weight"], dice_weight=config["dice_weight"],
+                            exclusion_weight=config.get("exclusion_weight", 0.0))
+    if name == "combined":
+        return SegCombinedLoss(ce_weight=config["ce_weight"], dice_weight=config["dice_weight"],
+                               focal_weight=config["focal_weight"], focal_gamma=config["focal_gamma"],
+                               tversky_alpha=config["tversky_alpha"], tversky_beta=config["tversky_beta"])
+    raise ValueError(f"Unknown loss_name '{name}'. Use 'combined' or 'marginal'.")

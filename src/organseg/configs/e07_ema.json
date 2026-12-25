@@ -1,0 +1,5 @@
+{
+ "_doc": "EMA of the weights (validated and saved). Point \"inherit\" to e05 if the ConvNeXt U-Net beat the ViT.",
+ "inherit": "e06_dino_dpt_vitb",
+ "ema_decay": 0.999
+}

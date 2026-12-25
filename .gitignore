@@ -30,3 +30,20 @@ wandb/
 
 # macOS system files
 .DS_Store
+
+# Challenge data: never commit (already tracked files need `git rm --cached`)
+src/organseg/data/
+data/
+*.csv
+!tests/**/*.csv
+
+# Kaggle / local artifacts
+*.zip
+submission*.csv
+
+# Local notebooks that may contain secrets (tokens). Commit only clean ones.
+train.ipynb
+.ipynb_checkpoints/
+
+# Tooling
+.pytest_cache/

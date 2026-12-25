@@ -1,0 +1,13 @@
+{
+ "_doc": "DINOv3 ViT-B/16 fully fine-tuned + DPT decoder + detail stem, 512 input (32x32 tokens). Batch 4x4 (same effective 16) + grad checkpointing to fit a 16 GB T4.",
+ "inherit": "e05_unet_convnext_dinov3",
+ "model_name": "dino_dpt",
+ "backbone": "vit_base_patch16_dinov3.lvd1689m",
+ "img_size": 512,
+ "lr_max": 0.0002,
+ "encoder_lr_mult": 0.1,
+ "drop_path_rate": 0.1,
+ "batch_size": 4,
+ "accum_steps": 4,
+ "grad_checkpointing": true
+}

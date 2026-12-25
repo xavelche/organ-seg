@@ -2,6 +2,8 @@
 
 # Basic imports 
 import logging
+import os
+import random
 from pathlib import Path
 from typing import Dict, Literal
 
@@ -14,9 +16,33 @@ import torch.nn.functional as F
 from tqdm.auto import tqdm
 
 # Internal imports 
-from .metrics import dice_all_organs_fn, dice_annotated_only_fn
+from .metrics import DiceAccumulator
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+
+
+def seed_everything(seed: int = 42) -> None:
+    """Seed python, numpy and torch (CPU and all GPUs)."""
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def get_device() -> str:
+    """CUDA (Kaggle) if available, else Apple MPS, else CPU.
+
+    Override with ORGANSEG_DEVICE=cpu (e.g. ConvNeXt backward fails on MPS).
+    """
+    if os.environ.get("ORGANSEG_DEVICE"):
+        return os.environ["ORGANSEG_DEVICE"]
+    if torch.cuda.is_available():
+        torch.backends.cudnn.benchmark = True
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
 
 
 def plot_pred(idx: int, x: torch.Tensor, y: torch.Tensor, labels: list, 
@@ -49,20 +75,23 @@ def plot_pred(idx: int, x: torch.Tensor, y: torch.Tensor, labels: list,
     plt.show()
 
 
-def eval_model(model, loader, thresh: float = 0.8, tta: str = "none"):
-    """Compute Dice scores on full dataset with optional test-time augmentation"""
-    model.eval()
-    dice_all, dice_ann = 0.0, 0.0
-    n = 0
-    
+def eval_model(model, loader, thresh: float = 0.8, tta: str = "none") -> Dict[str, float]:
+    """Challenge Dice on a whole loader, with optional test-time augmentation.
+
+    Returns the score on annotated organs only (the fair validation number) and
+    on all organs (penalizes predictions of unannotated organs).
+    """
+    device = next(model.parameters()).device
+    ann = DiceAccumulator(confidence_threshold=thresh)
+    full = DiceAccumulator(confidence_threshold=thresh)
+
     with torch.no_grad():
         for x, y, labels in tqdm(loader, desc="Evaluating"):
-            logits = predict(model, x, tta)
-            dice_all += dice_all_organs_fn(logits, y, labels, thresh)
-            dice_ann += dice_annotated_only_fn(logits, y, labels, thresh)
-            n += 1
-    
-    return dice_ann / n, dice_all / n
+            logits = predict(model, x.to(device), tta)
+            ann.update(logits, y, labels)
+            full.update(logits, y)
+
+    return {"dice_annotated": ann.compute()["dice"], "dice_all": full.compute()["dice"]}
 
 
 def predict(model: torch.nn.Module, x: torch.Tensor, 

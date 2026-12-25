@@ -1,15 +1,26 @@
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "organseg"
 version = "0.1.0"
 description = "Multi-organ segmentation for partially annotated CT scans"
-requires-python = ">=3.8"
+readme = "README.md"
+requires-python = ">=3.10"
+# Loose lower bounds on purpose: Kaggle images ship torch/numpy/opencv and
+# pip must not reinstall them.
 dependencies = [
+    "torch>=2.1",
     "segmentation-models-pytorch==0.5.0",
-    "tqdm"
+    "albumentations>=2.0",
+    "opencv-python-headless>=4.8",
+    "numpy",
+    "pandas",
+    "matplotlib",
+    "tqdm",
+    "timm>=1.0.20",  # DINOv3 weights
+    "scipy",
 ]
 
 [project.optional-dependencies]
@@ -17,3 +28,11 @@ dev = ["pytest>=7.0", "black>=22.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+organseg = ["configs/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["data: needs the challenge data in src/organseg/data"]

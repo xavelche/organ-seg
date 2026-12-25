@@ -1,0 +1,1 @@
+{"_doc": "Exclusion loss on top of marginal.", "inherit": "e03_aug_v2", "exclusion_weight": 0.5}

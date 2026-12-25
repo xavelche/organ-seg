@@ -1,0 +1,2 @@
+{"_doc": "Marginal loss (Shi et al. 2021): uses 'annotated but absent' organs.", "inherit": "e01_baseline",
+ "loss_name": "marginal", "confidence_threshold": 0.5}

@@ -1,0 +1,2 @@
+{"_doc": "Add out-of-fold pseudo-labels on the 1200 unlabeled images. Generate pseudo_fold{k}.npz with the fold-k teacher first.",
+ "inherit": "e08_rare", "pseudo_labels": "pseudo_fold0.npz"}

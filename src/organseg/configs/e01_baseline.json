@@ -1,0 +1,9 @@
+{
+  "_doc": "Your Kaggle recipe (deeplab-7 lineage) re-run on group 5-fold, fold 0. New reference.",
+  "n_folds": 5, "fold": 0, "seed": 42,
+  "model_name": "deeplabv3plus", "encoder_name": "efficientnet-b4", "encoder_weights": "imagenet",
+  "input_norm": "none", "aug": "v1",
+  "loss_name": "combined", "ce_weight": 1.0, "dice_weight": 1.0, "tversky_alpha": 0.4, "tversky_beta": 0.6,
+  "batch_size": 4, "accum_steps": 16, "lr_max": 1e-3, "lr_min": 1e-6, "weight_decay": 1e-4,
+  "num_epochs": 300, "warmup_epochs": 25, "patience": 40, "confidence_threshold": 0.8
+}
