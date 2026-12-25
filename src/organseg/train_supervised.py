@@ -95,9 +95,9 @@ def get_lr_schedule(epoch: int, config: Dict[str, Any]) -> float:
     return config["lr_min"] + 0.5 * (config["lr_max"] - config["lr_min"]) * (1 + math.cos(progress * math.pi))
 
 
-def train_epoch(model, loader, optimizer, loss_fn, metric_fn, scaler, device, config,
+def train_epoch(model, loader, optimizer, loss_fn, scaler, device, config,
                 ema: Optional[ModelEmaV3] = None) -> Dict[str, float]:
-    """Train one epoch with AMP and gradient accumulation. `metric_fn` is unused (kept for API)."""
+    """Train one epoch with AMP and gradient accumulation."""
     model.train()
     total_loss, n = 0.0, 0
     optimizer.zero_grad()
@@ -206,7 +206,7 @@ def train(config: Dict[str, Any]) -> Dict[str, Any]:
         lr = optimizer.param_groups[-1]["lr"]
         logging.info(f"\n[Epoch {epoch + 1}/{config['num_epochs']}] LR: {lr:.2e}")
 
-        train_metrics = train_epoch(model, train_loader, optimizer, loss_fn, None, scaler, device, config, ema)
+        train_metrics = train_epoch(model, train_loader, optimizer, loss_fn, scaler, device, config, ema)
         eval_model_ = ema.module if ema is not None else model
         val = validate_epoch(eval_model_, val_loader, loss_fn, device,
                              config["confidence_threshold"], config["limit_batches"])

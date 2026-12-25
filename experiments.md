@@ -52,3 +52,11 @@ Target: beat 0.59 (best known score without external data).
   and 26 appear in only 6 labeled images.
 - The exact training config of `deeplab-7` was not saved. From now on, log the
   full config for every run.
+
+### Semi-supervised: Dense FixMatch dropped (2026-12-25)
+
+Online FixMatch (EMA teacher, confidence-thresholded consistency) underperformed
+supervised training in our runs, as SwinViT + SimMIM did for MauroAbidalCarrer.
+The unlabeled images are used through offline out-of-fold pseudo-labels instead
+(`e09_pseudo`, +0.038 for alexandretranie). Code archived on branch
+`archive/fixmatch-semi-supervised`.

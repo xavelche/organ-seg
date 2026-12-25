@@ -4,7 +4,6 @@ from torch.utils.data import DataLoader
 
 from organseg.data import collate_fn
 from organseg.loss import SegCombinedLoss
-from organseg.metrics import dice_annotated_only
 from organseg.train_supervised import train_epoch, validate_epoch
 
 
@@ -25,7 +24,7 @@ def test_one_epoch_on_cpu():
     loss_fn = SegCombinedLoss()
     loader = _loader()
 
-    tr = train_epoch(model, loader, opt, loss_fn, dice_annotated_only(), scaler, "cpu", config)
+    tr = train_epoch(model, loader, opt, loss_fn, scaler, "cpu", config)
     va = validate_epoch(model, loader, loss_fn, "cpu")
     assert tr["loss"] > 0
     assert {"loss", "dice", "dice_per_image", "per_class"} <= set(va)

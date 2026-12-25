@@ -5,7 +5,7 @@ import json
 import logging
 import pathlib
 import random
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, List, Tuple
 
 # External imports 
 import torch
@@ -63,47 +63,6 @@ class ImageDataset(Dataset):
         return self.images[idx], self.masks[idx], self.present_classes[idx]
 
 
-class UnlabeledDataset(Dataset):
-    """CT dataset without labels, but pre-applies weak & strong augmentations."""
-
-    def __init__(self, data_root=DEFAULT_DATA_ROOT,
-                 weak_tf=None,
-                 strong_tf=None,
-                 n_labeled=800,
-                 n_unlabeled=1200):
-        
-        img_dir = pathlib.Path(data_root) / "train-images"
-        files = sorted(img_dir.glob("*.png"), key=lambda f: int(f.stem))
-
-        self.image_files = files[n_labeled:n_labeled+n_unlabeled]
-        self.weak_tf = weak_tf
-        self.strong_tf = strong_tf
-
-        logging.info(f"[Dataset] Unlabeled: {len(self.image_files)} samples (weak/strong augment)")
-
-    def __len__(self):
-        return len(self.image_files)
-
-    def __getitem__(self, idx):
-        img = cv2.imread(str(self.image_files[idx]), cv2.IMREAD_GRAYSCALE)
-
-        # Albumentations takes HWC
-        img_np = np.array(img)
-
-        # Weak augmentation
-        if self.weak_tf:
-            weak = self.weak_tf(image=img_np)["image"]
-        else:
-            weak = torch.tensor(img_np).unsqueeze(0).float()
-
-        # Strong augmentation
-        if self.strong_tf:
-            strong = self.strong_tf(image=img_np)["image"]
-        else:
-            strong = torch.tensor(img_np).unsqueeze(0).float()
-
-        return weak, strong
-    
 class TestDataset(Dataset):
     """Test images dataset."""
 
@@ -319,53 +278,6 @@ def get_dataloaders(data_root=DEFAULT_DATA_ROOT, batch_size=32, num_workers=2,
     return train_loader, val_loader, input_shape, base.num_classes
 
 
-def get_unlabeled_dataloaders(data_root=DEFAULT_DATA_ROOT,
-                          batch_size=32,
-                          num_workers=4,
-                          seed=42):
-    
-    random.seed(seed)
-    torch.manual_seed(seed)
-
-
-    weak_tf = A.Compose([
-        A.HorizontalFlip(p=0.5),
-        A.Normalize(mean=(0,), std=(1,), max_pixel_value=255.0),
-        ToTensorV2()])
-
-    strong_tf = A.Compose([
-        A.HorizontalFlip(p=0.5),
-        A.VerticalFlip(p=0.5),
-        A.RandomRotate90(p=0.3),
-        A.Affine(translate_percent={"x": (-0.125, 0.125), "y": (-0.125, 0.125)},
-                 rotate=(-9, 9), scale=(0.8, 1.2), shear=(-10, 10),
-                 border_mode=cv2.BORDER_CONSTANT, fill=0),
-        A.ElasticTransform(alpha=40, sigma=5, p=0.5),
-        A.RandomBrightnessContrast(brightness_limit=0.3, contrast_limit=0.3, p=0.7),
-        A.GaussNoise(std_range=(0.1, 0.5), p=0.5),
-        A.Blur(blur_limit=5, p=0.4),
-        A.CoarseDropout(num_holes_range=(1, 3), hole_height_range=(0.1, 0.2), hole_width_range=(0.1, 0.2), p=0.3),
-        A.Normalize(mean=(0,), std=(1,), max_pixel_value=255.0),
-        ToTensorV2()
-    ])
-
-    dataset = UnlabeledDataset(
-        data_root=data_root,
-        weak_tf=weak_tf,
-        strong_tf=strong_tf
-    )
-
-    cuda = torch.cuda.is_available()
-
-    return DataLoader(dataset,
-                      batch_size=batch_size,
-                      shuffle=True,
-                      num_workers=num_workers,
-                      pin_memory=cuda,
-                      persistent_workers=num_workers > 0,
-                      prefetch_factor=2 if num_workers > 0 else None,
-                      worker_init_fn=seed_worker)
-
 def visualize_samples(data_root=DEFAULT_DATA_ROOT, batch_size=9, seed=42, **kwargs):
     """Show a 3x3 grid of images with masks."""
     train_loader, _, _, _ = get_dataloaders(data_root, batch_size=max(1, batch_size), seed=seed, **kwargs)
@@ -379,52 +291,5 @@ def visualize_samples(data_root=DEFAULT_DATA_ROOT, batch_size=9, seed=42, **kwar
                   cmap="tab20", alpha=0.6)
         ax.set_title(f"{len(labels[i])} organs", fontsize=9)
         ax.axis("off")
-    plt.tight_layout()
-    plt.show()
-
-def visualize_unlabeled_augmented_samples(
-    data_root=DEFAULT_DATA_ROOT,
-    batch_size=4,
-    seed=42,
-    **kwargs
-):
-    """Show a 2x2 grid of unlabeled images: weak (left) and strong (right)."""
-
-    unlabeled_loader = get_unlabeled_dataloaders(
-        data_root=data_root,
-        batch_size=max(1, batch_size),
-        seed=seed,
-        **kwargs
-    )
-
-    weak_batch, strong_batch = next(iter(unlabeled_loader))
-
-    weak_batch = weak_batch.cpu().numpy()
-    strong_batch = strong_batch.cpu().numpy()
-
-    n = min(4, weak_batch.shape[0])
-
-    fig, axes = plt.subplots(2, 4, figsize=(8, 4)) 
-    idx = 0
-    for row in range(2):
-        for col in range(0, 4, 2):
-            if idx >= n:
-                break
-
-            weak_img = weak_batch[idx].squeeze()
-            strong_img = strong_batch[idx].squeeze()
-
-            # Weak
-            axes[row, col].imshow(weak_img, cmap="gray")
-            axes[row, col].set_title("Weak", fontsize=8)
-            axes[row, col].axis("off")
-
-            # Strong
-            axes[row, col+1].imshow(strong_img, cmap="gray")
-            axes[row, col+1].set_title("Strong", fontsize=8)
-            axes[row, col+1].axis("off")
-
-            idx += 1
-
     plt.tight_layout()
     plt.show()

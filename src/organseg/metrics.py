@@ -19,7 +19,6 @@ from typing import Iterable, List, Optional, Sequence
 # External imports
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
 NUM_ORGANS = 54
@@ -119,42 +118,3 @@ class DiceAccumulator:
     def per_class(self) -> np.ndarray:
         with _quiet_nan_warnings():
             return np.nanmean(self.dices, axis=0)
-
-
-class DiceMultiOrgan(nn.Module):
-    """Batch-level Dice, averaged per image then over the batch.
-
-    Only a cheap progress indicator during training. Use `DiceAccumulator` for
-    validation numbers that match the challenge metric.
-    """
-
-    def __init__(self, all_classes: bool = False, confidence_threshold: float = 0.0,
-                 num_classes: int = NUM_ORGANS) -> None:
-        super().__init__()
-        self.all_classes = all_classes
-        self.confidence_threshold = confidence_threshold
-        self.num_classes = num_classes
-
-    def forward(self, logits: torch.Tensor, targets: torch.Tensor,
-                present_classes: List[List[int]]) -> torch.Tensor:
-        acc = DiceAccumulator(self.num_classes, self.confidence_threshold)
-        acc.update(logits, targets, None if self.all_classes else present_classes)
-        return torch.tensor(per_image_score(acc.dices))
-
-
-# Factory
-def dice_all_organs(confidence_threshold: float = 0.0, num_classes: int = NUM_ORGANS):
-    return DiceMultiOrgan(True, confidence_threshold, num_classes)
-
-
-def dice_annotated_only(confidence_threshold: float = 0.0, num_classes: int = NUM_ORGANS):
-    return DiceMultiOrgan(False, confidence_threshold, num_classes)
-
-
-# One-liners
-def dice_all_organs_fn(logits, targets, present_classes, confidence_threshold=0.0, num_classes=NUM_ORGANS):
-    return dice_all_organs(confidence_threshold, num_classes)(logits, targets, present_classes)
-
-
-def dice_annotated_only_fn(logits, targets, present_classes, confidence_threshold=0.0, num_classes=NUM_ORGANS):
-    return dice_annotated_only(confidence_threshold, num_classes)(logits, targets, present_classes)
